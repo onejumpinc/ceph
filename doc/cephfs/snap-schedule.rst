@@ -120,7 +120,9 @@ start time.
 If multiple schedules have been set on a path, `remove` can remove individual
 schedules on a path by specifying the exact repeat interval and start time, or
 the subcommand can remove all schedules on a path when just a `path` is
-specified.
+specified. A path keeps its retention policy while it has at least one
+schedule. Removing the last schedule on the path also clears its retention
+policy.
 
 Examples::
 

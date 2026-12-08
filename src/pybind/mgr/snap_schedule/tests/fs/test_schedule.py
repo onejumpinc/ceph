@@ -153,6 +153,50 @@ class TestScheduleDB(object):
     This class tests that Schedules methods update the DB correctly
     '''
 
+    def test_remove_last_schedule_clears_retention(self, db):
+        path = '/data'
+        start = '2025-01-01T00:00:00'
+        hourly = Schedule(path, '1h', 'fs', path, start=start)
+        daily = Schedule(path, '1d', 'fs', path, start=start)
+        hourly.store_schedule(db)
+        daily.store_schedule(db)
+        Schedule.add_retention(db, path, '7d')
+
+        Schedule.rm_schedule(db, path, '1h', None)
+        remaining, = Schedule.get_db_schedules(path, db, 'fs')
+        assert remaining.schedule == '1d'
+        assert remaining.retention == {'d': 7}
+
+        Schedule.rm_schedule(db, path, None, start)
+        hourly.store_schedule(db)
+        recreated, = Schedule.get_db_schedules(path, db, 'fs')
+        assert recreated.retention == {}
+
+    def test_reuse_path_with_orphaned_retention(self, db):
+        path = '/data'
+        schedule = Schedule(path, '1h', 'fs', path)
+        schedule.store_schedule(db)
+        Schedule.add_retention(db, path, '7d')
+        # Older versions could leave the path row after its last schedule was removed.
+        with db:
+            db.execute('DELETE FROM schedules_meta')
+
+        schedule.store_schedule(db)
+        recreated, = Schedule.get_db_schedules(path, db, 'fs')
+        assert recreated.retention == {}
+
+    def test_remove_last_schedule_rolls_back_on_error(self, db):
+        path = '/photos'
+        Schedule(path, '1h', 'fs', path).store_schedule(db)
+        db.execute("""CREATE TRIGGER fail_cleanup BEFORE DELETE ON schedules
+                      BEGIN SELECT RAISE(ABORT, 'cleanup failed'); END""")
+
+        with pytest.raises(sqlite3.IntegrityError, match='cleanup failed'):
+            Schedule.rm_schedule(db, path, '1h', None)
+
+        remaining, = Schedule.get_db_schedules(path, db, 'fs')
+        assert remaining.schedule == '1h'
+
     def test_update_last(self, db, simple_schedule):
         simple_schedule.store_schedule(db)
 

@@ -261,10 +261,14 @@ class Schedule(object):
         schedules_meta(schedule_id, start, created, repeat, schedule,
         active)
         SELECT ?, ?, ?, ?, ?, ?'''
+    DELETE_EMPTY_PATH = '''DELETE FROM schedules WHERE path = ?
+        AND NOT EXISTS (SELECT 1 FROM schedules_meta WHERE schedule_id = schedules.id)'''
 
     def store_schedule(self, db: sqlite3.Connection) -> None:
         sched_id = None
         with db:
+            # Older versions could leave a retention policy behind for an empty path.
+            db.execute(self.DELETE_EMPTY_PATH, (self.path,))
             try:
                 log.debug(f'schedule with retention {self.retention}')
                 c = db.execute(self.INSERT_SCHEDULE,
@@ -323,16 +327,7 @@ class Schedule(object):
                 res = db.execute(meta_delete + ';', delete_param).rowcount
                 if res < 1:
                     raise ValueError(f'No schedule found for {repeat} {start}')
-                db.execute('COMMIT;')
-                # now check if we have schedules in meta left, if not delete
-                # the schedule as well
-                meta_count = db.execute(
-                    'SELECT COUNT() FROM schedules_meta WHERE schedule_id = ?',
-                    id_)
-                if meta_count.fetchone() == (0,):
-                    log.debug(
-                        'no more schedules left, cleaning up schedules table')
-                    db.execute('DELETE FROM schedules WHERE id = ?;', id_)
+                db.execute(cls.DELETE_EMPTY_PATH, (path,))
             else:
                 # just delete the schedule CASCADE DELETE takes care of the
                 # rest
